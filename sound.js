@@ -81,7 +81,9 @@ const VALID_EFFECTS = new Set([
   'destruct', 'dim',
   'empty',
   'fastout', 'font', 'force', 'full',
+  'bgnidle',
   'in',
+  'idle',
   'jam',
   'mode',
   'out',
@@ -103,6 +105,8 @@ const VALID_EFFECTS = new Set([
 ]);
 
 function clearCustomFontData() {
+  stopLoop('bgnidleAudio');
+  stopLoop('idleAudio');
   Object.keys(customFontSoundBuffers).forEach(effect => {
     delete customFontSoundBuffers[effect];
     delete customFontSoundDurations[effect];
@@ -539,6 +543,7 @@ async function loadDemoFontPresetFromQuery() {
     handleDestructControls();
     if (fontLoadToken === currentFontLoadToken) {
       updateFontMetadataUi({ ...metadata, fontName: presetName }, true);
+      refreshIdleSound();
       playFontLoadAnnouncement(fontLoadToken, false);
     }
 
@@ -555,6 +560,7 @@ async function loadDemoFontPresetFromQuery() {
     setDefaultFontSelection();
     updateLockupDropdown();
     handleDestructControls();
+    refreshIdleSound();
     if (fontLoadToken === currentFontLoadToken) {
       updateFontMetadataUi({ ...defaultFontMetadata, fontName: DEFAULT_FONT_LABEL }, false);
     }
@@ -578,6 +584,7 @@ async function loadDefaultFontAssets() {
     defaultFontMetadata = result.metadata;
     if (fontLoadToken !== currentFontLoadToken || currentFontName !== DEFAULT_FONT_NAME) return;
     updateFontMetadataUi({ ...result.metadata, fontName: DEFAULT_FONT_LABEL }, true);
+    refreshIdleSound();
     playFontLoadAnnouncement(fontLoadToken, true);
   } catch (err) {
     console.error("Could not load default_font_urls.txt:", err);
@@ -762,6 +769,7 @@ fileInput.addEventListener('change', async (e) => {
     // Whether the countdown time is used depends on the font too.
     handleDestructControls();
     updateFontMetadataUi({ logoUrl, readmeText, fontName: folderName, logoObjectUrl }, true);
+    refreshIdleSound();
     playFontLoadAnnouncement(fontLoadToken, false);
   } catch (err) {
     console.error("Error loading custom font files:", err);
@@ -979,7 +987,7 @@ function pickLoopBuffers(key) {
   return [];
 }
 
-function playBuffer(buffer, when = 0, loop = false, gain = 1, destination = masterGain) {
+function playBuffer(buffer, when = 0, loop = false, gain = 1, destination = masterGain, startAt = null) {
   const src = audioCtx.createBufferSource();
   src.buffer = buffer;
   src.loop   = loop;
@@ -989,9 +997,10 @@ function playBuffer(buffer, when = 0, loop = false, gain = 1, destination = mast
   g.connect(destination);
 
   src.connect(g);
-  src.start(audioCtx.currentTime + when);
+  const scheduledStartAt = startAt === null ? audioCtx.currentTime + when : startAt;
+  src.start(scheduledStartAt);
 
-  return { src, gainNode: g };
+  return { src, gainNode: g, startAt: scheduledStartAt };
 }
 
 function noRepeatRandom(n, lastIndex) {
@@ -1119,6 +1128,7 @@ function stopLoop(refName) {
 function fadeAndStop(loopRefName, fadeTime = 200) {
   const loop = window[loopRefName];
   if (loop && loop.gainNode) {
+    loop.fading = true;
     // Remember which exact src we’re fading out
     const { src, gainNode } = loop;
     const g = gainNode.gain;
@@ -1140,14 +1150,14 @@ function fadeAndStop(loopRefName, fadeTime = 200) {
 function stopAllLoops(fadeTime = 200, clearLockup = true, context = '') {
   endLockupLoop(undefined, undefined, clearLockup);  // Power off: clear lockup state
   if (clearLockup) clearHumMask();  // TD
-  ['humAudio','smoothLoopL','smoothLoopH'].forEach(ref => {
+  ['humAudio','smoothLoopL','smoothLoopH','bgnidleAudio','idleAudio'].forEach(ref => {
   if (window[ref]) fadeAndStop(ref, fadeTime);
 });
 
   console.log("All audio loops stopped (with fade)");
 }
 
-function startAudioLoop(bufferKey, loopRefName, initialGain = 0, shouldLoop = true) {
+function startAudioLoop(bufferKey, loopRefName, initialGain = 0, shouldLoop = true, startAt = null) {
   stopLoop(loopRefName);
 
   const startBuffers = pickLoopBuffers(bufferKey);
@@ -1156,8 +1166,17 @@ function startAudioLoop(bufferKey, loopRefName, initialGain = 0, shouldLoop = tr
   const startIdx = noRepeatRandom(startBuffers.length, lastPlayedSoundIndex[bufferKey]);
   lastPlayedSoundIndex[bufferKey] = startIdx;
 
-  const { src, gainNode } = playBuffer(startBuffers[startIdx], 0, shouldLoop, initialGain, masterGain);
+  const { src, gainNode } = playBuffer(startBuffers[startIdx], 0, shouldLoop, initialGain, masterGain, startAt);
   window[loopRefName] = { src, gainNode };
+  return { src, index: startIdx };
+}
+
+function logIdleSound(key, index) {
+  const isCustom = currentFontName !== DEFAULT_FONT_NAME && (customFontSoundBuffers[key] || []).length > 0;
+  const filenames = isCustom ? customFontSoundFilenames : defaultFontSoundFilenames;
+  const durations = isCustom ? customFontSoundDurations : defaultFontSoundDurations;
+  const fontLabel = currentFontName === DEFAULT_FONT_NAME ? "Default Font" : currentFontName;
+  console.log(`▶ ${fontLabel}: ** Playing ${filenames[key][index]} – ${durations[key][index]}ms`);
 }
 
 function startHum() {
@@ -1165,6 +1184,41 @@ function startHum() {
   // A monophonic Thermal Detonator sound is playing in place of the hum.
   if (humMasked) return;
   startAudioLoop('hum', 'humAudio', 1, true);
+}
+
+function refreshIdleSound(restart = true) {
+  if (STATE_ON || !outerMostBracket || !soundOnState.get()) {
+    stopLoop('bgnidleAudio');
+    stopLoop('idleAudio');
+    return;
+  }
+
+  // Focus/sound-toggle resumes must not restart an idle sequence that is already playing.
+  if (!restart && ((window.bgnidleAudio && !window.bgnidleAudio.fading) ||
+      (window.idleAudio && !window.idleAudio.fading))) return;
+
+  stopLoop('bgnidleAudio');
+  stopLoop('idleAudio');
+  const beginBuffers = pickLoopBuffers('bgnidle');
+  if (!beginBuffers.length) {
+    const idle = startAudioLoop('idle', 'idleAudio', 1, true);
+    if (idle) logIdleSound('idle', idle.index);
+    return;
+  }
+  const beginIdx = noRepeatRandom(beginBuffers.length, lastPlayedSoundIndex.bgnidle);
+  lastPlayedSoundIndex.bgnidle = beginIdx;
+  const beginBuffer = beginBuffers[beginIdx];
+  const { src, gainNode, startAt } = playBuffer(beginBuffer, 0, false, 1, masterGain);
+  window.bgnidleAudio = { src, gainNode };
+  logIdleSound('bgnidle', beginIdx);
+  const idle = startAudioLoop('idle', 'idleAudio', 1, true, startAt + beginBuffer.duration);
+  src.onended = () => {
+    if (window.bgnidleAudio?.src !== src) return;
+    src.disconnect();
+    gainNode.disconnect();
+    window.bgnidleAudio = null;
+    if (idle && window.idleAudio?.src === idle.src) logIdleSound('idle', idle.index);
+  };
 }
 
 /* Thermal Detonator sounds are monophonic on the real prop: bgnarm, armhum,
@@ -1302,6 +1356,8 @@ function resumeLoops() {
   if (STATE_ON && outerMostBracket) {
     startHum();
     updateSmoothSwingGains();
+  } else {
+    refreshIdleSound(false);
   }
   if (currentLockupType && !lockupLoopSrc) startLockupLoop(currentLockupType, true);
 }

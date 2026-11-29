@@ -2773,10 +2773,8 @@ function FocusCheck() {
   // console.log("************ outerMostBracket", outerMostBracket ? "YES" : "NO");
 
   if (outerMostBracket) {
-    if (STATE_ON) {
-      // console.log("[FocusCheck] resumeLoops()");
-      resumeLoops();
-    }
+    // console.log("[FocusCheck] resumeLoops()");
+    resumeLoops();
   } else {
     // console.log("[FocusCheck] stopAllLoops()");
     stopAllLoops(200, false);
@@ -2894,6 +2892,7 @@ function ClickPower() {
     STATE_WAIT_FOR_ON = false;
     STATE_ON = false;
     power_button.classList.toggle("button-latched", false);
+    refreshIdleSound();
     console.log('[ClickPower().STATE_WAIT_FOR_ON] Power turned off during preon. Just returning to OFF state.');
     return;
   } else {
@@ -2930,26 +2929,32 @@ function ClickPower() {
         styleDelay = getDur(inout.IN_TR);
       }
     }
-    const postoffBuffers = pickLoopBuffers('pstoff');
-    if (postoffBuffers.length) {
-      const firePostoff = () => blade.addEffect(EFFECT_POSTOFF, 0.0);
-      if (inout) {
-        // Wait for the retraction transition to actually finish, so POSTOFF never
-        // depends on a duration computed before the style has run.
-        const t0 = performance.now();
-        const timer = setInterval(() => {
-          const started = !inout._last_state;
-          const finished = started && !inout.in_active_;
-          if (finished || performance.now() - t0 > 10000) {
-            clearInterval(timer);
-            console.log(`Scheduling POSTOFF after ${Math.round(performance.now() - t0)} ms`);
-            firePostoff();
-          }
-        }, 16);
+    const finishPowerOff = () => {
+    if (pickLoopBuffers('pstoff').length) {
+        blade.addEffect(EFFECT_POSTOFF, 0.0);
+        setTimeout(refreshIdleSound, soundDurationFor('pstoff'));
       } else {
-        console.log(`Scheduling POSTOFF in ${styleDelay} ms`);
-        setTimeout(firePostoff, styleDelay);
+        refreshIdleSound();
       }
+    };
+    if (inout) {
+      // Wait for the retraction transition to actually finish, so POSTOFF never
+      // depends on a duration computed before the style has run.
+      const t0 = performance.now();
+      const timer = setInterval(() => {
+        const started = !inout._last_state;
+        const finished = started && !inout.in_active_;
+        if (finished || performance.now() - t0 > 10000) {
+          clearInterval(timer);
+          console.log(`Scheduling POSTOFF after ${Math.round(performance.now() - t0)} ms`);
+          finishPowerOff();
+        }
+      }, 16);
+    } else {
+      if (pickLoopBuffers('pstoff').length) {
+        console.log(`Scheduling POSTOFF in ${styleDelay} ms`);
+     }
+      setTimeout(finishPowerOff, styleDelay);
     }
   }
 }
@@ -4006,7 +4011,17 @@ var soundOnState = new SavedStateBool("sound", true, (on) => {
 });
 
 var playFontLoadState = new SavedStateBool("play_font_load", true, (on) => {});
-var fontFallbackState = new SavedStateBool("font_fallback", false, (on) => {});
+let idleFallbackEnabled = false;
+var fontFallbackState = new SavedStateBool("font_fallback", false, (on) => {
+  if (on === idleFallbackEnabled) return;
+  idleFallbackEnabled = on;
+  if (typeof refreshIdleSound === "function" && currentFontName !== DEFAULT_FONT_NAME) {
+   stopLoop('bgnidleAudio');
+    stopLoop('idleAudio');
+    refreshIdleSound();
+  }
+
+});
 var useFontWavLenState = new SavedStateBool("use_font_wavlen", true, (on, prev) => {
   handleWavLenControls();
   if (on && !prev) wavlenState.set(500);
