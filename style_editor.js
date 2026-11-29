@@ -1731,6 +1731,7 @@ var bad_fps = 0;
 var good_fps = 0;
 
 var pixels;
+var inhiltPreviewPixel = new Float32Array(3);
 var AA = 1;
 
 var current_focus;
@@ -1772,7 +1773,8 @@ function getSaberColors() {
             FIND("error_message").innerHTML = "AA="+AA;
         }
     }
-    var num_leds = blade.num_leds()
+    const inhiltPreview = inhiltState.get();
+    var num_leds = inhiltPreview ? bladeLengthState.get() : blade.num_leds();
     // if (!pixels || pixels.length != 144 * 3) {
     //     pixels = new Float32Array(144 * 3);
     // }
@@ -1800,6 +1802,9 @@ function getSaberColors() {
     // if (S.getColor && S.getType && S.getType() == "COLOR" && numTick > framesPerUpdate) {
     //     numTick = 0;
     if (S.getColor && S.getType && S.getType() == "COLOR") {
+      const actualNumLeds = STATE_NUM_LEDS;
+      try {
+        STATE_NUM_LEDS = num_leds;
         S.run(blade);
         for (var i = 0; i < num_leds; i++) {
             var c = S.getColor(i);
@@ -1822,8 +1827,38 @@ function getSaberColors() {
             pixels[i*3 + 2] += c.b / 2;
         }
         S.update_displays();
+      } finally {
+        STATE_NUM_LEDS = actualNumLeds;
+      }
     }
     t += 1;
+    if (inhiltPreview) {
+        let brightest = 0;
+        let maxBrightness = 0;
+        let red = 0, green = 0, blue = 0;
+        for (let i = 0; i < num_leds; i++) {
+            const offset = i * 3;
+            const r = pixels[offset], g = pixels[offset + 1], b = pixels[offset + 2];
+            red += r;
+            green += g;
+            blue += b;
+            const value = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            if (value > maxBrightness) {
+                maxBrightness = value;
+                brightest = offset;
+            }
+        }
+        red /= num_leds;
+        green /= num_leds;
+        blue /= num_leds;
+        // Boost localized highlights without relying on effect-specific timers.
+        const averageBrightness = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+        const highlight = maxBrightness > 0 ? 0.75 * (maxBrightness - averageBrightness) / maxBrightness : 0;
+        inhiltPreviewPixel[0] = red + highlight * (pixels[brightest] - red);
+        inhiltPreviewPixel[1] = green + highlight * (pixels[brightest + 1] - green);
+        inhiltPreviewPixel[2] = blue + highlight * (pixels[brightest + 2] - blue);
+        return inhiltPreviewPixel;
+    }
     return pixels;
 }
 

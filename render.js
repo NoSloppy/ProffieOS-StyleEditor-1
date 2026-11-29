@@ -807,7 +807,7 @@ function animate() {
   Q++;
 
   // --- LED + haze  ---
-  // effectiveVisualLEDs drives blade scale/position and texture mapping.
+  // effectiveVisualLEDs drives blade scale/position.
   // When the plastic blade is visible it equals the user-set blade length.
   // When the plastic blade is hidden it dynamically tracks the lit front so the
   // tip cap follows the leading edge during wipe-in / wipe-out extensions.
@@ -830,7 +830,7 @@ function animate() {
 
     // When the plastic blade is hidden, track the leading lit LED so the tip cap
     // and cylinder length match the lit front (tapered edge during wipe in/out).
-    if (!showPlasticBlade && bladeIsLit) {
+    if (!showPlasticBlade && bladeIsLit && activeLEDs > 1) {
       let lastLitIdx = 0;
       for (let i = activeLEDs - 1; i >= 0; i--) {
         if (pixels[i*3] > PIXEL_LIT_THRESHOLD || pixels[i*3+1] > PIXEL_LIT_THRESHOLD || pixels[i*3+2] > PIXEL_LIT_THRESHOLD) {
@@ -848,8 +848,10 @@ function animate() {
       window.bladeTrailTransforms.length = 0;
       wasOverTrailThreshold = false;
     }
+    // A single simulated LED illuminates the entire physical blade.
+    const textureLEDs = activeLEDs === 1 ? 1 : effectiveVisualLEDs;
     for (let i = 0; i < 144; i++) {
-      const srcIdx = Math.min(Math.floor(i * effectiveVisualLEDs / 144), effectiveVisualLEDs - 1);
+      const srcIdx = Math.min(Math.floor(i * textureLEDs / 144), textureLEDs - 1);
       const stride = i * 4;
       const r = pixels[srcIdx*3    ];
       const g = pixels[srcIdx*3 + 1];
@@ -874,13 +876,13 @@ function animate() {
     for (let depth = 0; depth < max_haze_depth; depth++) {
       // for (let i = 0; i < num_leds; i++) {
       for (let i = 0; i < 144; i++) {
-        const centerLED = Math.min(Math.floor(i * effectiveVisualLEDs / 144), effectiveVisualLEDs - 1);
+        const centerLED = Math.min(Math.floor(i * textureLEDs / 144), textureLEDs - 1);
 
         let R = 0, G = 0, B = 0, W = 0;
         const haze_dist = 1 + 4 * depth;
         for (let D = -64; D <= 64; D++) {
           let p = centerLED + D;
-          if (p < 0 || p >= effectiveVisualLEDs) continue;
+          if (p < 0 || p >= textureLEDs) continue;
           const dist = (Math.abs(D) + 1) / haze_dist + 1;
           const wgt  = 1 / (dist * dist);
           R += pixels[p*3    ] * wgt;
