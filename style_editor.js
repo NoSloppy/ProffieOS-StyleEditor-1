@@ -2867,36 +2867,54 @@ function ClickPower() {
     blade.addEffect(EFFECT_RETRACTION, Math.random() * 0.7 + 0.2);
     stopAllLoops(200, true);  // Power button used: clear lockup state
     let styleDelay = 0;
+    let inout = null;
 
     if (Array.isArray(current_style.LAYERS)) {
-      const inout = current_style.LAYERS.find(
+      inout = current_style.LAYERS.find(
         l => l.constructor?.name === 'InOutTrLClass'
       );
       if (inout?.IN_TR) {
-        // Recursively sum up all transition durations.
+        // Estimate used only if the running transition can't be observed.
         const getDur = n => {
+          if (!n) return 0;
+          let d = 0;
           if (n.constructor && n.constructor.name === 'WavLenClass') {
-            return Number(n.getInteger(0));
+            d = Number(n.getInteger(0));
+          } else if (n.MILLIS) {
+            d = Number(n.MILLIS.getInteger(0));
+          } else if (n.args) {
+            const durs = [...n.args].map(getDur);
+            // TrJoin runs its transitions in parallel; everything else (e.g. TrConcat) is sequential
+            const name = n.constructor && n.constructor.name;
+            d = (name === 'TrJoinClass' || name === 'TrJoinRClass')
+              ? Math.max(0, ...durs)
+              : durs.reduce((sum, x) => sum + x, 0);
           }
-          if (n.MILLIS) {
-            return Number(n.MILLIS.getInteger(0));
-          }
-          if (n.args) {
-            if (!Array.isArray(n.args)) {
-              console.warn('getDur: Non-array args:', n, 'n.args:', n.args);
-            }
-            // Convert to array and reduce, always
-            return [...n.args].reduce((sum, a) => sum + getDur(a), 0);
-          }
-          return 0;
+          return Number.isFinite(d) ? d : 0;
         };
         styleDelay = getDur(inout.IN_TR);
       }
     }
     const postoffBuffers = pickLoopBuffers('pstoff');
     if (postoffBuffers.length) {
-      console.log(`Scheduling POSTOFF in ${styleDelay} ms`);
-      setTimeout(() => { blade.addEffect(EFFECT_POSTOFF, 0.0); }, styleDelay);
+      const firePostoff = () => blade.addEffect(EFFECT_POSTOFF, 0.0);
+      if (inout) {
+        // Wait for the retraction transition to actually finish, so POSTOFF never
+        // depends on a duration computed before the style has run.
+        const t0 = performance.now();
+        const timer = setInterval(() => {
+          const started = !inout._last_state;
+          const finished = started && !inout.in_active_;
+          if (finished || performance.now() - t0 > 10000) {
+            clearInterval(timer);
+            console.log(`Scheduling POSTOFF after ${Math.round(performance.now() - t0)} ms`);
+            firePostoff();
+          }
+        }, 16);
+      } else {
+        console.log(`Scheduling POSTOFF in ${styleDelay} ms`);
+        setTimeout(firePostoff, styleDelay);
+      }
     }
   }
 }
