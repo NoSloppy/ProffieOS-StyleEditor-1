@@ -2733,8 +2733,12 @@ Blade.prototype.addEffect = function(type, location) {
   // Else, only play sound if it's in the textarea.
   const effectName = soundKeyForEffect(type);
   if (effectName) {
-  const isAllowed = outerMostBracket || allowedByStyle.has(type);
-  playRandomEffect(effectName, isAllowed);
+    const isAllowed = outerMostBracket || allowedByStyle.has(type);
+    if (type === EFFECT_SOUND_LOOP) {
+      toggleTransitionSoundLoop(isAllowed);
+    } else {
+      playRandomEffect(effectName, isAllowed);
+    }
   }
 };
 
