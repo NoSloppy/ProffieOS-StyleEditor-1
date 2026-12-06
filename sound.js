@@ -69,6 +69,7 @@ effects with a normal lockup, so this is what tells them apart once the dropdown
 has cleared STATE_LOCKUP. */
 let activeLockup = null;
 let errorMessageTimeout = null;
+let transitionSoundLoopActive = false;
 // Thermal Detonator sounds are monophonic, so they mask the hum while playing.
 let humMasked                   = false;
 let humMaskTimeout              = null;
@@ -105,6 +106,8 @@ const VALID_EFFECTS = new Set([
 ]);
 
 function clearCustomFontData() {
+  transitionSoundLoopActive = false;
+  stopLoop('transitionSoundLoopAudio');
   stopLoop('bgnidleAudio');
   stopLoop('idleAudio');
   Object.keys(customFontSoundBuffers).forEach(effect => {
@@ -1018,6 +1021,44 @@ function playEffectByType(effectType) {
   playRandomEffect(effectName, true);
 }
 
+function toggleTransitionSoundLoop(isAllowed) {
+  if (!isAllowed) {
+    console.log("Suppressed sound 'trloop'. Not in current focus.");
+    return;
+  }
+  if (transitionSoundLoopActive) {
+    transitionSoundLoopActive = false;
+    fadeAndStop('transitionSoundLoopAudio', 200);
+    return;
+  }
+  if (!pickLoopBuffers('trloop').length) {
+    showNoSoundMsg('trloop', ' (EFFECT_SOUND_LOOP)');
+    return;
+  }
+  transitionSoundLoopActive = true;
+  if (soundOnState.get()) {
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    startTransitionSoundLoop();
+  }
+}
+function startTransitionSoundLoop() {
+  const buffers = pickLoopBuffers('trloop');
+  if (!buffers.length) return;
+  const loop = startAudioLoop('trloop', 'transitionSoundLoopAudio', 1, buffers.length === 1);
+  if (!loop) return;
+  logIdleSound('trloop', loop.index);
+  if (buffers.length > 1) {
+    loop.src.onended = () => {
+      const current = window.transitionSoundLoopAudio;
+      if (!current || current.src !== loop.src || current.fading || !transitionSoundLoopActive) return;
+      current.src.disconnect();
+      current.gainNode.disconnect();
+      window.transitionSoundLoopAudio = null;
+      startTransitionSoundLoop();
+    };
+  }
+}
+
 function playRandomEffect(effectName, isAllowed = true) {
   if (audioCtx.state === 'suspended') audioCtx.resume();
 
@@ -1150,7 +1191,8 @@ function fadeAndStop(loopRefName, fadeTime = 200) {
 function stopAllLoops(fadeTime = 200, clearLockup = true, context = '') {
   endLockupLoop(undefined, undefined, clearLockup);  // Power off: clear lockup state
   if (clearLockup) clearHumMask();  // TD
-  ['humAudio','smoothLoopL','smoothLoopH','bgnidleAudio','idleAudio'].forEach(ref => {
+  if (clearLockup) transitionSoundLoopActive = false;
+  ['humAudio','smoothLoopL','smoothLoopH','bgnidleAudio','idleAudio','transitionSoundLoopAudio'].forEach(ref => {
   if (window[ref]) fadeAndStop(ref, fadeTime);
 });
 
@@ -1360,6 +1402,10 @@ function resumeLoops() {
     refreshIdleSound(false);
   }
   if (currentLockupType && !lockupLoopSrc) startLockupLoop(currentLockupType, true);
+  if (transitionSoundLoopActive && soundOnState.get() && outerMostBracket &&
+      (!window.transitionSoundLoopAudio || window.transitionSoundLoopAudio.fading)) {
+    startTransitionSoundLoop();
+  }
 }
 
 window.addEventListener('focus', () => { if (soundOnState.get()) resumeLoops(); });
