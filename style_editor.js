@@ -3208,7 +3208,7 @@ function SelfDestruct(blade, location) {
   style runs and its countdown layer reads TrDelayX<Variation>. */
   const effectName = soundKeyForEffect(EFFECT_DESTRUCT);
   const isAllowed = outerMostBracket || getAllowedEventsFromStyleText().has(EFFECT_DESTRUCT);
-  playRandomEffect(effectName, isAllowed);
+  const wavnum = playRandomEffect(effectName, isAllowed);
   const boom_delay = soundDurationFor(effectName, DestructDuration());
 
   SetCountdownVariation(boom_delay);
@@ -3217,6 +3217,7 @@ function SelfDestruct(blade, location) {
     countdown_timer = null;
     blade.addEffect(EFFECT_BOOM, location);
   }, boom_delay);
+  return wavnum;
 }
 
 /* EFFECT_BOOM always shuts things down, and without a retraction,
