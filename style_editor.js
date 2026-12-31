@@ -1164,6 +1164,7 @@ const EFFECT_SOUND_MAP = {
   [EFFECT_SPIN]:             "spin",
   [EFFECT_FAST_ON]:          "fastout",
   [EFFECT_QUOTE]:            "quote",
+  [EFFECT_ALT_SOUND]:        "altchng",
 
   [EFFECT_BEGIN_BATTLE_MODE]:"bmbegin",
   [EFFECT_END_BATTLE_MODE]:  "bmend",
@@ -3272,25 +3273,30 @@ function ClickSave() {
   a.click();
 }
 
-var num_alternatives = 1000;
+// The loaded font's alt count, or an arbitrary range if it has no alt folders.
+function NumAlternatives() {
+  return fontAltCount() || 1000;
+}
 
 function Alt() {
   return parseInt(FIND("ALT_VALUE").value);
 }
 //////////// SafeguardInputs PR ///////////////
 function updateAltValue(newValue) {
-  if (newValue > num_alternatives) {
-    newValue = num_alternatives;
+  if (newValue >= NumAlternatives()) {
+    newValue = NumAlternatives() - 1;
   }
   FIND("ALT_VALUE").value = newValue;
+  restartAltLoops();
   console.log("Updated Alt: " + newValue);
 }
 
 function IncreaseAlt(n) {
   var v = Alt() + n;
-  if (v < 0) v += num_alternatives;
-  if (v > num_alternatives) v -= num_alternatives;
+  if (v < 0) v += NumAlternatives();
+  if (v >= NumAlternatives()) v -= NumAlternatives();
   FIND("ALT_VALUE").value = v;
+  restartAltLoops();
   console.log("Updated Alt: " + v)
 }
 
