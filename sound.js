@@ -1105,7 +1105,7 @@ function pickSoundIndex(effectName, bufs, wavnum = -1) {
     ? Math.min(wavnum, count - 1)
     : noRepeatRandom(count, bufs[lastPlayedSoundIndex[effectName]]?.wavnum);
   const matches = bufs.flatMap((buf, i) => buf.wavnum === n ? [i] : []);
-  const idx = matches[Math.floor(Math.random() * matches.length)];
+  const idx = matches[noRepeatRandom(matches.length, matches.indexOf(lastPlayedSoundIndex[effectName]))];
   lastPlayedSoundIndex[effectName] = idx;
   return idx;
 }
