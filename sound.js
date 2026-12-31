@@ -76,7 +76,7 @@ let humMaskTimeout              = null;
 
 // All sound folder/filename bases that ProffieOS recognises as valid effects.
 const VALID_EFFECTS = new Set([
-  'battlevl', 'bladein', 'bladeout', 'blast', 'blst', 'blstbgn', 'blstend',
+  'altchng', 'battlevl', 'bladein', 'bladeout', 'blast', 'blst', 'blstbgn', 'blstend',
   'bmbegin', 'bmend', 'boom', 'boot',
   'ccchange', 'clipin', 'clipout', 'clsh',
   'destruct', 'dim',
@@ -324,7 +324,11 @@ function playFontLoadAnnouncement(token, isDefaultLoad) {
   if (!playFontLoadState.get() || !soundOnState.get()) return;
   if (token !== currentFontLoadToken) return;
 
-  const { buffers, filenames, durations, fontLabel } = selectAnnouncementBuffersForLoad(isDefaultLoad);
+  const selected = selectAnnouncementBuffersForLoad(isDefaultLoad);
+  const fontLabel = selected.fontLabel;
+  const buffers = altSounds(selected.buffers);
+  const filenames = altSounds(selected.filenames, selected.buffers);
+  const durations = altSounds(selected.durations, selected.buffers);
   if (!buffers.length) return;
 
   if (audioCtx.state === 'suspended') {
@@ -706,7 +710,8 @@ fileInput.addEventListener('change', async (e) => {
     //   - Root-level file (font/clsh01.wav): derive from filename base
     //   - Any subfolder (font/clsh/..., font/swng/01/000.wav): depth-1 folder decides
     // Files inside non-effect folders (e.g., font/Extras/...) are rejected.
-    const parts = relPath.split('/');
+    // altNNN/ folders are transparent: font/alt000/clsh01.wav is still root-level.
+    const parts = relPath.split('/').filter((part, i) => i !== 1 || !/^alt\d+$/i.test(part));
     let effect = null;
     const nameMatch = file.name.match(/^([a-z]+)[0-9]*\.wav$/i);
     const effectFromName = nameMatch ? nameMatch[1].toLowerCase() : null;
@@ -877,23 +882,7 @@ const updateSmoothSwingGains = (() => {
         fadeAndStop('smoothLoopH', 100);
       } else if (soundOnState.get()) {
         // console.log(`[SmoothSwing] RUNNING (speed ${speed.toFixed(1)} ≥ ${START_THRESHOLD})`);
-        const swingBufsL = pickLoopBuffers('swingl');
-        const swingBufsH = pickLoopBuffers('swingh');
-        if (swingBufsL.length && swingBufsH.length) {
-          // choose a single random index and remember it for no‐repeat
-          const idx = noRepeatRandom(swingBufsL.length, lastPlayedSoundIndex['swingl']);
-          lastPlayedSoundIndex['swingl'] = lastPlayedSoundIndex['swingh'] = idx;
-
-          // stop whatever was playing
-          stopLoop('smoothLoopL');
-          stopLoop('smoothLoopH');
-
-          // play both L+H at the same index
-          const { src: srcL, gainNode: gL } = playBuffer(swingBufsL[idx], 0, true, 0, masterGain);
-          window.smoothLoopL = { src: srcL, gainNode: gL };
-          const { src: srcH, gainNode: gH } = playBuffer(swingBufsH[idx], 0, true, 0, masterGain);
-          window.smoothLoopH = { src: srcH, gainNode: gH };
-        }
+        startSwingLoops();
       }
       lastState = next;
     }
@@ -983,13 +972,77 @@ function sumTransitionDurations(node) {
   return 0;
 }
 
+function startSwingLoops() {
+  const swingBufsL = pickLoopBuffers('swingl');
+  const swingBufsH = pickLoopBuffers('swingh');
+  if (!swingBufsL.length || !swingBufsH.length) return;
+  // choose a single random index and remember it for no‐repeat
+  const idx = noRepeatRandom(swingBufsL.length, lastPlayedSoundIndex['swingl']);
+  lastPlayedSoundIndex['swingl'] = lastPlayedSoundIndex['swingh'] = idx;
+
+  // stop whatever was playing
+  stopLoop('smoothLoopL');
+  stopLoop('smoothLoopH');
+
+  // play both L+H at the same index
+  const { src: srcL, gainNode: gL } = playBuffer(swingBufsL[idx], 0, true, 0, masterGain);
+  window.smoothLoopL = { src: srcL, gainNode: gL };
+  const { src: srcH, gainNode: gH } = playBuffer(swingBufsH[idx], 0, true, 0, masterGain);
+  window.smoothLoopH = { src: srcH, gainNode: gH };
+}
+
+// The altNNN/ folder a sound came from, or null if it isn't in one.
+function soundAlt(buffer) {
+  const match = buffer?.soundPath?.match(/(?:^|\/)alt(\d+)\//i);
+  return match ? Number(match[1]) : null;
+}
+
+// Like num_alternatives in ProffieOS: 0 if the loaded font has no alt folders.
+function fontAltCount() {
+  const font = currentFontName === "Default" ? defaultFontSoundBuffers : customFontSoundBuffers;
+  return Object.values(font).flat().reduce((count, buffer) => Math.max(count, (soundAlt(buffer) ?? -1) + 1), 0);
+}
+
+/* Narrows a list of sounds (or their filenames/durations, parallel to buffers)
+to the current alt. Sounds which aren't in alt folders are shared by all alts. */
+function altSounds(list = [], buffers = list) {
+  if (!buffers.some(buffer => soundAlt(buffer) !== null)) return list;
+  const alt = Math.min(Math.max(Alt() || 0, 0), fontAltCount() - 1);
+  return list.filter((_, i) => soundAlt(buffers[i]) === alt);
+}
+
+// Move any running loops over to the sounds of the current alt.
+function restartAltLoops() {
+  if (!fontAltCount()) return;
+  if (window.humAudio && !window.humAudio.fading) startHum();
+  if (window.smoothLoopL && window.smoothLoopH) startSwingLoops();
+  if (window.idleAudio || window.bgnidleAudio) refreshIdleSound();
+  if (lockupLoopSrc) {
+    lockupLoopSrc.stop();
+    lockupLoopSrc.disconnect();
+    lockupLoopSrc = null;
+    lockupGainNode.disconnect();
+    startLockupLoop(currentLockupType, true);
+  }
+}
+
+// EFFECT_ALT_SOUND, as in hybrid_font.h: -1 means next alt, otherwise select that one.
+function changeAlt(wavnum, playSound) {
+  // Fonts without alt folders can still preview AltF colors.
+  const count = fontAltCount() || NumAlternatives();
+  const alt = wavnum >= 0 ? Math.min(wavnum, count - 1) : ((Alt() || 0) + 1) % count;
+  FIND("ALT_VALUE").value = alt;
+  restartAltLoops();
+  if (playSound && pickLoopBuffers('altchng').length) return playRandomEffect('altchng');
+}
+
 function pickLoopBuffers(key) {
   const custom = customFontSoundBuffers[key] || [];
   if (custom.length > 0 && currentFontName !== "Default") {
-    return custom;
+    return altSounds(custom);
   }
   if (currentFontName === "Default" || fontFallbackState.get()) {
-    return defaultFontSoundBuffers[key] || [];
+    return altSounds(defaultFontSoundBuffers[key]);
   }
   return [];
 }
@@ -1081,15 +1134,17 @@ function sortFontSounds(buffers, durations, filenames) {
       buffer,
       duration: durations[effect][i],
       filename: filenames[effect][i],
-      number: soundFileNumber(effect, buffer.soundPath)
+      number: soundFileNumber(effect, buffer.soundPath),
+      alt: soundAlt(buffer) ?? -1
     }));
-    sounds.sort((a, b) => (a.number - b.number) ||
+    sounds.sort((a, b) => (a.alt - b.alt) || (a.number - b.number) ||
       a.buffer.soundPath.localeCompare(b.buffer.soundPath, undefined, { numeric: true }));
 
-    // WavNum<> counts from 0, whatever number the first file has.
+    // WavNum<> counts from 0 in each alt, whatever number the first file has.
     let wavnum = -1;
     sounds.forEach((sound, i) => {
-      if (i === 0 || sound.number !== sounds[i - 1].number) wavnum++;
+      if (i === 0 || sound.alt !== sounds[i - 1].alt) wavnum = 0;
+      else if (sound.number !== sounds[i - 1].number) wavnum++;
       sound.buffer.wavnum = wavnum;
       buffers[effect][i] = sound.buffer;
       durations[effect][i] = sound.duration;
@@ -1148,6 +1203,13 @@ function playRandomEffect(effectName, isAllowed = true, wavnum = -1) {
     fnames = defaultFontSoundFilenames[effectName];
     durs   = defaultFontSoundDurations[effectName];
   }
+  fnames = altSounds(fnames, bufs);
+  durs   = altSounds(durs, bufs);
+  bufs   = altSounds(bufs);
+  if (!bufs.length) {
+    showNoSoundMsg(effectName, ` (alt${String(Alt()).padStart(3, '0')})`);
+    return;
+  }
 
   const idx = pickSoundIndex(effectName, bufs, wavnum);
 
@@ -1184,9 +1246,9 @@ function soundDurationFor(effectName, fallback = 0) {
   const custom = customFontSoundDurations[effectName] || [];
   let durations = [];
   if (custom.length > 0 && currentFontName !== "Default") {
-    durations = custom;
+    durations = altSounds(custom, customFontSoundBuffers[effectName]);
   } else if (currentFontName === "Default" || fontFallbackState.get()) {
-    durations = defaultFontSoundDurations[effectName] || [];
+    durations = altSounds(defaultFontSoundDurations[effectName], defaultFontSoundBuffers[effectName]);
   }
 
   const rawIdx = lastPlayedSoundIndex[effectName];
@@ -1269,8 +1331,9 @@ function logIdleSound(key, index) {
   const isCustom = currentFontName !== DEFAULT_FONT_NAME && (customFontSoundBuffers[key] || []).length > 0;
   const filenames = isCustom ? customFontSoundFilenames : defaultFontSoundFilenames;
   const durations = isCustom ? customFontSoundDurations : defaultFontSoundDurations;
+  const buffers = (isCustom ? customFontSoundBuffers : defaultFontSoundBuffers)[key];
   const fontLabel = currentFontName === DEFAULT_FONT_NAME ? "Default Font" : currentFontName;
-  console.log(`▶ ${fontLabel}: ** Playing ${filenames[key][index]} – ${durations[key][index]}ms`);
+  console.log(`▶ ${fontLabel}: ** Playing ${altSounds(filenames[key], buffers)[index]} – ${altSounds(durations[key], buffers)[index]}ms`);
 }
 
 function startHum() {
@@ -1428,18 +1491,19 @@ function endLockupLoop(effectType, endEffectName, shouldClear) {
     // Try custom font first
     const customBufs = (customFontSoundBuffers[endEffectName] || []).filter(b => b instanceof AudioBuffer);
     if (tryPlayBuffers(
-      customBufs,
-      customFontSoundFilenames[endEffectName],
-      customFontSoundDurations[endEffectName],
+      altSounds(customBufs),
+      altSounds(customFontSoundFilenames[endEffectName], customBufs),
+      altSounds(customFontSoundDurations[endEffectName], customBufs),
       currentFontName === "Default" ? "Default Font" : currentFontName
     )) { if (lockupGainNode) { lockupGainNode.disconnect(); lockupGainNode = null; } return wavnum; }
 
     // Then try default font fallback if needed
     if (currentFontName === "Default" || fontFallbackState.get()) {
+      const defaultBufs = defaultFontSoundBuffers[endEffectName] || [];
       tryPlayBuffers(
-        defaultFontSoundBuffers[endEffectName] || [],
-        defaultFontSoundFilenames[endEffectName],
-        defaultFontSoundDurations[endEffectName],
+        altSounds(defaultBufs),
+        altSounds(defaultFontSoundFilenames[endEffectName], defaultBufs),
+        altSounds(defaultFontSoundDurations[endEffectName], defaultBufs),
         "Default Font"
       );
     }

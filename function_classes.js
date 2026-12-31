@@ -799,8 +799,7 @@ class SyncAltToVarianceFClass extends FUNCTION {
   }
   run(blade) {
     super.run(blade)
-    if (num_alternatives == 0) return;
-    var VAR = MOD(Variant(), num_alternatives);
+    var VAR = MOD(Variant(), NumAlternatives());
     if (VAR == this.last_ && Alt() == this.last_) return;
     if (this.last_ == 0x7fffffff) {
       console.log("SYNC FIRST");
@@ -810,7 +809,7 @@ class SyncAltToVarianceFClass extends FUNCTION {
       if (isNaN(VAR)) VAR = 0;
       console.log("SYNC ALT: " + VAR);
       FIND("ALT_VALUE").value = VAR;
-      blade.addEffect(EFFECT_ALT_SOUND, 0.0);
+      blade.addEffect(EFFECT_ALT_SOUND, 0.0, VAR);
     } else {
       console.log("SYNC VAR");
       VAR = Alt();

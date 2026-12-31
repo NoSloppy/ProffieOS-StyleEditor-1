@@ -2704,6 +2704,11 @@ Blade.prototype.addEffect = function(type, location, wavnum = -1) {
         LOCKUP_ENUM_BUILDER.value_to_name.hasOwnProperty(x)
       )
   );
+  // The alt changes even if the altchng sound is suppressed or missing.
+  if (type === EFFECT_ALT_SOUND) {
+    return played(changeAlt(wavnum, outerMostBracket || allowedByStyle.has(type)));
+  }
+
   /* Lockup sounds come from the lockup, not from the effect, since LOCKUP_ARMED
   shares EFFECT_LOCKUP_BEGIN/EFFECT_LOCKUP_END with a normal lockup. */
   if (lockup_begin_events.has(type)) {
