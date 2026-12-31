@@ -403,6 +403,7 @@ async function loadFontUrlList(urlListPath, targetBuffers, targetDurations, targ
       targetFilenames[effect] ||= [];
 
       const displayName = new URL(resolvedUrl).pathname.split('/').pop();
+      buffer.soundPath = new URL(resolvedUrl).pathname;
       targetFilenames[effect].push(displayName);
       targetBuffers[effect].push(buffer);
       targetDurations[effect].push(Math.round(buffer.duration * 1000));
@@ -412,6 +413,7 @@ async function loadFontUrlList(urlListPath, targetBuffers, targetDurations, targ
       console.error(`Error loading ${resolvedUrl}:`, err);
     }
   }));
+  sortFontSounds(targetBuffers, targetDurations, targetFilenames);
 
   let readmeText = '';
   if (readmeUrl) {
@@ -738,6 +740,7 @@ fileInput.addEventListener('change', async (e) => {
             const displayName = relPath.split('/').slice(1).join('/');
 
             customFontSoundFilenames[effect][idx] = displayName;
+            buffer.soundPath = relPath;
             customFontSoundBuffers[effect][idx]   = buffer;
             const dur = Math.round(buffer.duration * 1000);
             customFontSoundDurations[effect][idx] = dur;
@@ -761,6 +764,7 @@ fileInput.addEventListener('change', async (e) => {
   // When loading finishes, hide overlay
   try {
     await Promise.all(loadPromises);
+    sortFontSounds(customFontSoundBuffers, customFontSoundDurations, customFontSoundFilenames);
     hideLoadingOverlay();
     if (fontLoadToken !== currentFontLoadToken) {
       if (logoObjectUrl && logoUrl) URL.revokeObjectURL(logoUrl);
@@ -1059,7 +1063,55 @@ function startTransitionSoundLoop() {
   }
 }
 
-function playRandomEffect(effectName, isAllowed = true) {
+/* The number ProffieOS reads from a sound's path: preon2.wav, preon/2.wav and
+preon/002/000.wav are all 2. An unnumbered file (preon.wav) sorts last. */
+function soundFileNumber(effect, path) {
+  const parts = path.split('/');
+  let folder = parts.length - 2;
+  while (folder >= 0 && parts[folder].replace(/[^a-z]/gi, '').toLowerCase() !== effect) folder--;
+  const name = parts[folder >= 0 ? folder + 1 : parts.length - 1].replace(/\.wav$/i, '');
+  const digits = name.match(/\d+$/);
+  return digits ? Number(digits[0]) : Infinity;
+}
+
+// Files finish decoding in any order, so put each effect back in ProffieOS order.
+function sortFontSounds(buffers, durations, filenames) {
+  Object.keys(buffers).forEach(effect => {
+    const sounds = buffers[effect].map((buffer, i) => ({
+      buffer,
+      duration: durations[effect][i],
+      filename: filenames[effect][i],
+      number: soundFileNumber(effect, buffer.soundPath)
+    }));
+    sounds.sort((a, b) => (a.number - b.number) ||
+      a.buffer.soundPath.localeCompare(b.buffer.soundPath, undefined, { numeric: true }));
+
+    // WavNum<> counts from 0, whatever number the first file has.
+    let wavnum = -1;
+    sounds.forEach((sound, i) => {
+      if (i === 0 || sound.number !== sounds[i - 1].number) wavnum++;
+      sound.buffer.wavnum = wavnum;
+      buffers[effect][i] = sound.buffer;
+      durations[effect][i] = sound.duration;
+      filenames[effect][i] = sound.filename;
+    });
+  });
+}
+
+// A wavnum of -1 picks at random, otherwise that file is selected.
+function pickSoundIndex(effectName, bufs, wavnum = -1) {
+  const count = bufs[bufs.length - 1].wavnum + 1;
+  const n = wavnum >= 0
+    ? Math.min(wavnum, count - 1)
+    : noRepeatRandom(count, bufs[lastPlayedSoundIndex[effectName]]?.wavnum);
+  const matches = bufs.flatMap((buf, i) => buf.wavnum === n ? [i] : []);
+  const idx = matches[noRepeatRandom(matches.length, matches.indexOf(lastPlayedSoundIndex[effectName]))];
+  lastPlayedSoundIndex[effectName] = idx;
+  return idx;
+}
+
+// Returns the WavNum of the sound picked, or undefined if none was.
+function playRandomEffect(effectName, isAllowed = true, wavnum = -1) {
   if (audioCtx.state === 'suspended') audioCtx.resume();
 
   const customBufs  = customFontSoundBuffers[effectName]  || [];
@@ -1097,20 +1149,20 @@ function playRandomEffect(effectName, isAllowed = true) {
     durs   = defaultFontSoundDurations[effectName];
   }
 
-  const idx = noRepeatRandom(bufs.length, lastPlayedSoundIndex[effectName]);
-  lastPlayedSoundIndex[effectName] = idx;
+  const idx = pickSoundIndex(effectName, bufs, wavnum);
 
   const buf   = bufs[idx];
   const fname = fnames[idx];
   const dur   = durs[idx];
 
   console.log(`▶ ${fontLabel}: ** ${soundOnState.get() ? 'Playing' : 'Muted'} ${fname} – ${dur}ms`);
-  if (!soundOnState.get()) return;
+  if (!soundOnState.get()) return buf.wavnum;
 
   const src = audioCtx.createBufferSource();
   src.buffer = buf;
   src.connect(masterGain);
   src.start();
+  return buf.wavnum;
 }
 
 // Reverse-map a sound key back to its EFFECT_* constant name, e.g. "blast" → "EFFECT_FIRE"
@@ -1320,21 +1372,22 @@ function startLockupLoop(lockupType, skipBgn = false) {
   gainNode.connect(masterGain);
 
   let startOffset = 0;
+  let wavnum;
 
   // Play the "begin" sound first, if we're not skipping it and if it exists
   if (!skipBgn && beginBuffers.length > 0) {
-    const bgnIdx = noRepeatRandom(beginBuffers.length, lastPlayedSoundIndex[b]);
-    lastPlayedSoundIndex[b] = bgnIdx;
+    const bgnIdx = pickSoundIndex(b, beginBuffers);
+    wavnum = beginBuffers[bgnIdx].wavnum;
     const { src: bgnSrc } = playBuffer(beginBuffers[bgnIdx], 0, false, 1, gainNode);
     startOffset = bgnSrc.buffer.duration;
   }
 
   // Play lockup loop
-  const loopIdx = noRepeatRandom(loopBuffers.length, lastPlayedSoundIndex[l]);
-  lastPlayedSoundIndex[l] = loopIdx;
+  const loopIdx = pickSoundIndex(l, loopBuffers);
   const { src: loopSrc } = playBuffer(loopBuffers[loopIdx], startOffset, true, 1, gainNode);
   lockupLoopSrc  = loopSrc;
   lockupGainNode = gainNode;
+  return wavnum ?? loopBuffers[loopIdx].wavnum;
 }
 
 function endLockupLoop(effectType, endEffectName, shouldClear) {
@@ -1354,13 +1407,14 @@ function endLockupLoop(effectType, endEffectName, shouldClear) {
   }
   
   // Play endlock if exists, with fallback to default font when needed
+  let wavnum;
   if (endEffectName) {
     function tryPlayBuffers(bufs, fnames, durs, fontLabel) {
       if (bufs.length > 0) {
-        const endIdx = noRepeatRandom(bufs.length, lastPlayedSoundIndex[endEffectName]);
-        lastPlayedSoundIndex[endEffectName] = endIdx;
+        const endIdx = pickSoundIndex(endEffectName, bufs);
         const buf = bufs[endIdx];
         if (!buf) return false;  // Decoding failure
+        wavnum = buf.wavnum;
         const fname = fnames[endIdx];
         const dur   = Math.round(durs[endIdx]);
         console.log(`▶ ${fontLabel}: ** playing ${fname} – ${dur}ms`);
@@ -1378,7 +1432,7 @@ function endLockupLoop(effectType, endEffectName, shouldClear) {
       customFontSoundFilenames[endEffectName],
       customFontSoundDurations[endEffectName],
       currentFontName === "Default" ? "Default Font" : currentFontName
-    )) { if (lockupGainNode) { lockupGainNode.disconnect(); lockupGainNode = null; } return; }
+    )) { if (lockupGainNode) { lockupGainNode.disconnect(); lockupGainNode = null; } return wavnum; }
 
     // Then try default font fallback if needed
     if (currentFontName === "Default" || fontFallbackState.get()) {
@@ -1392,6 +1446,7 @@ function endLockupLoop(effectType, endEffectName, shouldClear) {
   }
   if (lockupGainNode) { lockupGainNode.disconnect(); lockupGainNode = null; }
   if (shouldClear) { currentLockupType = null; activeLockup = null; }
+  return wavnum;
 }
 
 function resumeLoops() {

@@ -976,7 +976,8 @@ class TrDoEffectAlwaysXClass extends TRANSITION {
     if (this.begin_) {
       var location = this.LOCATION.getInteger(0);
       if (location == -1) location = random(32768)/32768.0;
-      blade.addEffect(this.EFFECT, location);
+      this.WAVNUM.run(blade);
+      blade.addEffect(this.EFFECT, location, this.WAVNUM.getInteger(0));
       this.begin_ = false;
     }
   }
@@ -1024,7 +1025,8 @@ class TrDoEffectXClass extends TRANSITION {
       if (blade.is_on()) {
         var location = this.LOCATION.getInteger(0);
         if (location == -1) location = random(32768)/32768.0;
-        blade.addEffect(this.EFFECT.value, location);
+        this.WAVNUM.run(blade);
+        blade.addEffect(this.EFFECT.value, location, this.WAVNUM.getInteger(0));
       }
       this.begin_ = false;
     }

@@ -749,11 +749,11 @@ function HandleLockup(lockup_type) {
 }
 
 class BladeEffect {
-  constructor(type, start_micros, location) {
+  constructor(type, start_micros, location, wavnum = -1) {
     this.type = type;
     this.start_micros = start_micros;
     this.location = location;
-    this.wavnum = random(10);
+    this.wavnum = wavnum;  // Replaced by the sound actually picked, if any.
   }
 };
 
@@ -2647,13 +2647,15 @@ class Blade {
   num_leds() {
     return STATE_NUM_LEDS;
   }
-  addEffect(type, location) {
+  addEffect(type, location, wavnum) {
 //////////// Logging PR ///////////////
     // Use actual effect name for console logging clarity.
     const effectName = Object.keys(window).find(
       key => window[key] === type && key.indexOf("EFFECT_") === 0) || type;
     console.log("Add effect " + effectName + " (" + type + ") @ " + location);
-    this.effects_.push(new BladeEffect(type, micros(), location));
+    const effect = new BladeEffect(type, micros(), location, wavnum);
+    this.effects_.push(effect);
+    return effect;
   }
   GetEffects() {
     while (this.effects_.length > 0 && micros() - this.effects_[0].start_micros >= 5000000) {
@@ -2667,21 +2669,24 @@ class Blade {
 // blade.addEffect override
 const origAddEffect = Blade.prototype.addEffect;
 
-Blade.prototype.addEffect = function(type, location) {
+Blade.prototype.addEffect = function(type, location, wavnum = -1) {
   type = Number(type);
 
   /* Both BC props (detonator and blaster) fire EFFECT_DESTRUCT to start the countdown. Done before the
   style runs, since the countdown blade effect syncs to the Variation the prop
   sets (TrDelayX<Variation>). */
+  let destructWavnum;
   if (type === EFFECT_DESTRUCT) {
-    SelfDestruct(this, location);
+    destructWavnum = SelfDestruct(this, location);
   }
 
   // Run the original so visuals still trigger
-  origAddEffect.call(this, type, location);
+  const effect = origAddEffect.call(this, type, location, wavnum);
+  // Like ProffieOS, WavNum<> reports the file that was played for this effect.
+  const played = (picked) => { effect.wavnum = picked ?? effect.wavnum; };
 
   // SelfDestruct() already played destruct, so don't play it again below.
-  if (type === EFFECT_DESTRUCT) return;
+  if (type === EFFECT_DESTRUCT) return played(destructWavnum);
 
   // A boom always detonates the prop, turning it off without a retraction.
   if (type === EFFECT_BOOM) {
@@ -2705,9 +2710,9 @@ Blade.prototype.addEffect = function(type, location) {
     const lockupType = lockupTypeForEffect(type);
     if (allowedByStyle.has(lockupType)) {
       // Triggered by Do Selected Effect button
-      if (lockupLoopSrc) playRandomEffect(LOCKUP_SOUNDS[lockupType].bgn, true);
+      if (lockupLoopSrc) played(playRandomEffect(LOCKUP_SOUNDS[lockupType].bgn, true, wavnum));
       // Triggered by Lockup chooser dropdown
-      if (!lockupLoopSrc) startLockupLoop(type);
+      if (!lockupLoopSrc) played(startLockupLoop(type));
     }
     return;
   }
@@ -2724,7 +2729,7 @@ Blade.prototype.addEffect = function(type, location) {
       // Look the sounds up before ending, ending forgets which lockup was running.
       const sounds = lockupSoundsForEffect(type);
       // Always play the end sound for lockup ends, regardless of allowedByStyle
-      endLockupLoop(type, sounds ? sounds.end : null, true);
+      played(endLockupLoop(type, sounds ? sounds.end : null, true));
       // Let endarm finish before the hum comes back, since it replaced it.
       if (sounds && sounds.mono) unmaskHum(soundDurationFor(sounds.end));
       return;
@@ -2737,7 +2742,7 @@ Blade.prototype.addEffect = function(type, location) {
     if (type === EFFECT_SOUND_LOOP) {
       toggleTransitionSoundLoop(isAllowed);
     } else {
-      playRandomEffect(effectName, isAllowed);
+      played(playRandomEffect(effectName, isAllowed, wavnum));
     }
   }
 };
@@ -3147,7 +3152,7 @@ class IntSelectClass extends FUNCTION {
   run(blade) {
     this.F.run(blade);
     var f = this.F.getInteger(0);
-    while (f < 0) f += this.COLORS.length * 256;
+    while (f < 0) f += this.INTS.length * 256;
     f = f % this.INTS.length;
     this.value = this.INTS[f];
   }
